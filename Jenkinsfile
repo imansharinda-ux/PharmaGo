@@ -1,4 +1,3 @@
-
 pipeline {
     agent {
         label 'docker-agent'
@@ -12,6 +11,7 @@ pipeline {
         timestamps()
         disableConcurrentBuilds()
         skipDefaultCheckout()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
     stages {
@@ -29,6 +29,40 @@ pipeline {
             }
         }
 
+        stage('Detect Compose Project') {
+            steps {
+                script {
+                    env.COMPOSE_PROJECT_NAME = sh(
+                        script: '''
+                            if docker container inspect pharmago-db >/dev/null 2>&1; then
+
+                                PROJECT=$(docker inspect pharmago-db \
+                                    --format '{{index .Config.Labels "com.docker.compose.project"}}')
+
+                                if [ -z "$PROJECT" ] || [ "$PROJECT" = "<no value>" ]; then
+                                    echo "Existing database is not managed by Compose" >&2
+                                    exit 1
+                                fi
+
+                                echo "$PROJECT"
+                            else
+                                echo "pharmago"
+                            fi
+                        ''',
+                        returnStdout: true
+                    ).trim()
+
+                    echo "Compose project: ${env.COMPOSE_PROJECT_NAME}"
+                }
+            }
+        }
+
+        stage('Validate Configuration') {
+            steps {
+                sh 'docker compose config --quiet'
+            }
+        }
+
         stage('Build') {
             steps {
                 sh 'docker compose build'
@@ -37,17 +71,27 @@ pipeline {
 
         stage('Deploy') {
             steps {
-                sh 'docker compose up -d'
+                sh 'docker compose up -d --wait'
             }
         }
 
         stage('Verify Deployment') {
             steps {
-                sh 'docker compose ps'
                 sh '''
+                    docker compose ps
+
+                    ADDRESS=$(docker compose port frontend 80)
+                    PORT=${ADDRESS##*:}
+
                     curl --fail --retry 10 \
-                    --retry-delay 3 --retry-connrefused \
-                    http://localhost:8080/api/health
+                        --retry-delay 3 \
+                        --retry-connrefused \
+                        "http://localhost:$PORT/"
+
+                    curl --fail --retry 10 \
+                        --retry-delay 3 \
+                        --retry-connrefused \
+                        "http://localhost:$PORT/api/health"
                 '''
             }
         }
@@ -55,11 +99,16 @@ pipeline {
 
     post {
         success {
-            echo 'PharmaGo deployed successfully!'
+            echo 'PharmaGo pipeline completed successfully!'
         }
 
         failure {
             echo 'PharmaGo pipeline failed!'
+            sh 'docker compose ps || true'
+        }
+
+        always {
+            echo 'Pipeline execution completed.'
         }
     }
 }
