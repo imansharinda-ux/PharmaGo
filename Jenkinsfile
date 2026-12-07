@@ -24,36 +24,12 @@ pipeline {
 
         stage('Check Docker') {
             steps {
-                sh 'docker --version'
-                sh 'docker compose version'
-            }
-        }
-
-        stage('Detect Compose Project') {
-            steps {
-                script {
-                    env.COMPOSE_PROJECT_NAME = sh(
-                        script: '''
-                            if docker container inspect pharmago-db >/dev/null 2>&1; then
-
-                                PROJECT=$(docker inspect pharmago-db \
-                                    --format '{{index .Config.Labels "com.docker.compose.project"}}')
-
-                                if [ -z "$PROJECT" ] || [ "$PROJECT" = "<no value>" ]; then
-                                    echo "Existing database is not managed by Compose" >&2
-                                    exit 1
-                                fi
-
-                                echo "$PROJECT"
-                            else
-                                echo "pharmago"
-                            fi
-                        ''',
-                        returnStdout: true
-                    ).trim()
-
-                    echo "Compose project: ${env.COMPOSE_PROJECT_NAME}"
-                }
+                sh '''
+                    whoami
+                    docker context show
+                    docker --version
+                    docker compose version
+                '''
             }
         }
 
@@ -63,52 +39,28 @@ pipeline {
             }
         }
 
-        stage('Build') {
+        stage('Build Backend Image') {
             steps {
-                sh 'docker compose build'
+                sh 'docker build -t pharmago-backend:ci-$BUILD_NUMBER ./backend'
             }
         }
 
-        stage('Deploy') {
+        stage('Build Frontend Image') {
             steps {
-                sh 'docker compose up -d --wait'
-            }
-        }
-
-        stage('Verify Deployment') {
-            steps {
-                sh '''
-                    docker compose ps
-
-                    ADDRESS=$(docker compose port frontend 80)
-                    PORT=${ADDRESS##*:}
-
-                    curl --fail --retry 10 \
-                        --retry-delay 3 \
-                        --retry-connrefused \
-                        "http://localhost:$PORT/"
-
-                    curl --fail --retry 10 \
-                        --retry-delay 3 \
-                        --retry-connrefused \
-                        "http://localhost:$PORT/api/health"
-                '''
+                sh 'docker build -t pharmago-frontend:ci-$BUILD_NUMBER ./frontend'
             }
         }
     }
 
     post {
         success {
-            echo 'PharmaGo pipeline completed successfully!'
+            echo 'PharmaGo CI pipeline completed successfully!'
         }
-
         failure {
-            echo 'PharmaGo pipeline failed!'
-            sh 'docker compose ps || true'
+            echo 'PharmaGo CI pipeline failed!'
         }
-
         always {
-            echo 'Pipeline execution completed.'
+            sh 'docker image rm pharmago-backend:ci-$BUILD_NUMBER pharmago-frontend:ci-$BUILD_NUMBER || true'
         }
     }
 }

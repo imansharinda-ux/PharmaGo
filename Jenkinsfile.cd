@@ -1,0 +1,105 @@
+pipeline {
+    agent {
+        label 'rootless-docker'
+    }
+
+    environment {
+        IMAGE_TAG = "${BUILD_NUMBER}"
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build Images') {
+            steps {
+                sh '''
+                    docker build -t pharmago-backend:$IMAGE_TAG ./backend
+                    docker build -t pharmago-frontend:$IMAGE_TAG ./frontend
+                '''
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')]) {
+                    sh '''
+                        echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+
+                        for SERVICE in backend frontend; do
+                            docker tag pharmago-$SERVICE:$IMAGE_TAG $DH_USER/pharmago-$SERVICE:$IMAGE_TAG
+                            docker tag pharmago-$SERVICE:$IMAGE_TAG $DH_USER/pharmago-$SERVICE:latest
+                            docker push $DH_USER/pharmago-$SERVICE:$IMAGE_TAG
+                            docker push $DH_USER/pharmago-$SERVICE:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Detect Compose Project') {
+            steps {
+                script {
+                    env.COMPOSE_PROJECT_NAME = sh(
+                        script: '''
+                            if docker container inspect pharmago-db >/dev/null 2>&1; then
+                                PROJECT=$(docker inspect pharmago-db --format '{{index .Config.Labels "com.docker.compose.project"}}')
+                                if [ -z "$PROJECT" ] || [ "$PROJECT" = "<no value>" ]; then
+                                    echo "Existing database is not managed by Compose" >&2
+                                    exit 1
+                                fi
+                                echo "$PROJECT"
+                            else
+                                echo "pharmago"
+                            fi
+                        ''',
+                        returnStdout: true
+                    ).trim()
+                    echo "Compose project: ${env.COMPOSE_PROJECT_NAME}"
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh 'docker compose up -d --build --wait'
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh '''
+                    docker compose ps
+                    ADDRESS=$(docker compose port frontend 80)
+                    PORT=${ADDRESS##*:}
+                    curl --fail --retry 10 --retry-delay 3 --retry-connrefused "http://localhost:$PORT/"
+                    curl --fail --retry 10 --retry-delay 3 --retry-connrefused "http://localhost:$PORT/api/health"
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker logout || true'
+        }
+        success {
+            echo 'PharmaGo CD pipeline completed successfully!'
+        }
+        failure {
+            echo 'PharmaGo CD pipeline failed!'
+            sh 'docker compose ps || true'
+        }
+    }
+}
