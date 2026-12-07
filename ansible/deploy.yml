@@ -1,0 +1,63 @@
+- name: Deploy PharmaGo on Azure VM
+  hosts: pharmago
+  become: true
+  vars:
+    app_dir: /opt/pharmago
+
+  tasks:
+    - name: Install Docker and Docker Compose
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+        state: present
+        update_cache: true
+
+    - name: Start Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Add VM user to docker group
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: true
+
+    - name: Create app folder
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy compose file
+      ansible.builtin.copy:
+        src: docker-compose.prod.yml
+        dest: "{{ app_dir }}/docker-compose.yml"
+        mode: "0644"
+
+    - name: Pull images from Docker Hub
+      ansible.builtin.command: docker compose pull
+      args:
+        chdir: "{{ app_dir }}"
+
+    - name: Start containers
+      ansible.builtin.command: docker compose up -d --wait
+      args:
+        chdir: "{{ app_dir }}"
+
+    - name: Create database tables and demo data
+      ansible.builtin.command: docker compose exec -T backend node scripts/setup-db.js
+      args:
+        chdir: "{{ app_dir }}"
+
+    - name: Check containers
+      ansible.builtin.command: docker compose ps
+      args:
+        chdir: "{{ app_dir }}"
+      register: ps_out
+
+    - name: Show containers
+      ansible.builtin.debug:
+        var: ps_out.stdout_lines
