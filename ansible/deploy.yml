@@ -47,6 +47,9 @@
       args:
         chdir: "{{ app_dir }}"
 
+    - name: Remove old images
+      ansible.builtin.command: docker image prune -f
+
     - name: Create database tables and demo data
       ansible.builtin.command: docker compose exec -T backend node scripts/setup-db.js
       args:
