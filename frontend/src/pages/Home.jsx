@@ -81,7 +81,7 @@ export default function Home() {
     <>
       <section className="d-hero">
         <div className="d-hero-copy">
-          <div className="d-cap">Your pocket pharmacy</div>
+          <div className="d-cap">Pocket pharmacy</div>
           <h1>Your pharmacy,<br />delivered to your door.</h1>
           <p>Order medicines, beauty and health essentials online. Upload a prescription and a licensed pharmacist verifies it before we deliver.</p>
           <div className="d-hero-cta">
