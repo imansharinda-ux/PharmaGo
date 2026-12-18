@@ -39,6 +39,12 @@ pipeline {
             }
         }
 
+        stage('Run Backend Tests') {
+            steps {
+                sh 'docker run --rm -v "$PWD/backend":/app -w /app node:20-alpine sh -c "npm ci && npm test"'
+            }
+        }
+
         stage('Build Backend Image') {
             steps {
                 sh 'docker build -t pharmago-backend:ci-$BUILD_NUMBER ./backend'
